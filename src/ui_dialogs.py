@@ -10,6 +10,8 @@ from typing import Any, Callable, Dict, Optional
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog
 
+from shutdown_countdown import SHUTDOWN_DELAY_SECONDS
+
 
 @dataclass
 class _TkJob:
@@ -73,19 +75,15 @@ class TkDialogService:
         self._q.put(_TkJob(fn=lambda: self._show_alert_window(title, msg),
                            done=threading.Event(), out={}))
 
-    def _show_alert_window(self, title: str, msg: str) -> None:
-        class Rect(ctypes.Structure):
-            _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
-                        ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+    def show_shutdown_alert(
+        self,
+        remaining_seconds: Callable[[], int | None] | None = None,
+        cancel: Callable[[], bool] | None = None,
+    ) -> None:
+        self._q.put(_TkJob(fn=lambda: self._show_shutdown_window(remaining_seconds, cancel),
+                           done=threading.Event(), out={}))
 
-        user32 = ctypes.windll.user32
-        user32.GetForegroundWindow.restype = ctypes.c_void_p
-        user32.GetWindowRect.argtypes = (ctypes.c_void_p, ctypes.POINTER(Rect))
-        user32.SetWindowPos.argtypes = (ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
-                                       ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint)
-        foreground = user32.GetForegroundWindow()
-        rect = Rect()
-        has_foreground = bool(foreground and user32.GetWindowRect(foreground, ctypes.byref(rect)))
+    def _show_alert_window(self, title: str, msg: str) -> None:
         win = tk.Toplevel(self._root)
         win.title("下机提醒")
         win.attributes("-topmost", True)
@@ -138,6 +136,92 @@ class TkDialogService:
         button.pack(pady=(16, 22), ipadx=18)
         win.bind("<Escape>", lambda _event: win.destroy())
         win.protocol("WM_DELETE_WINDOW", win.destroy)
+        self._place_alert_window(win)
+        button.focus_set()
+
+    def _show_shutdown_window(
+        self,
+        remaining_seconds: Callable[[], int | None] | None,
+        cancel: Callable[[], bool] | None,
+    ) -> None:
+        preview = remaining_seconds is None
+        initial_seconds = SHUTDOWN_DELAY_SECONDS if remaining_seconds is None else remaining_seconds()
+        if initial_seconds is None:
+            return
+
+        win = tk.Toplevel(self._root)
+        win.title("关机提醒预览" if preview else "阻止模式 · 自动关机")
+        win.attributes("-topmost", True)
+        win.resizable(False, False)
+        background = "#fff3f1"
+        red = "#9e1b21"
+        win.configure(bg=background)
+
+        tk.Label(win, text="阻止模式 · 弹窗预览" if preview else "阻止模式 · 关机倒计时",
+                 font=("Microsoft YaHei UI", 13, "bold"), bg=red, fg="white",
+                 padx=24, pady=14).pack(fill="x")
+        heading = tk.Label(win, text="距离电脑自动关机还有", font=("Microsoft YaHei UI", 21, "bold"),
+                           bg=background, fg="#332022")
+        heading.pack(pady=(20, 0), padx=28)
+        clock = tk.Label(win, font=("Segoe UI", 52, "bold"), bg=background, fg=red)
+        clock.pack()
+        tk.Label(win, text="这是 5 分钟关机提醒的预览。" if preview else "请立即保存文件并退出游戏。",
+                 font=("Microsoft YaHei UI", 14), bg=background, fg="#332022").pack()
+        if not preview:
+            tk.Label(win, text="关闭弹窗后仍会关机，可从托盘取消倒计时。",
+                     font=("Microsoft YaHei UI", 11), bg=background, fg="#654b4f").pack(pady=(8, 0))
+
+        tick_job = None
+
+        def close():
+            if tick_job is not None:
+                win.after_cancel(tick_job)
+            win.destroy()
+
+        def cancel_shutdown():
+            if cancel is not None and cancel():
+                close()
+
+        def update_clock(remaining: int | None):
+            nonlocal tick_job
+            tick_job = None
+            if remaining is None:
+                close()
+                return
+            minutes, seconds = divmod(remaining, 60)
+            clock.config(text=f"{minutes:02d}:{seconds:02d}")
+            if remaining_seconds is not None:
+                tick_job = win.after(200, lambda: update_clock(remaining_seconds()))
+
+        actions = tk.Frame(win, bg=background)
+        actions.pack(padx=28, pady=(18, 24))
+        if cancel is not None:
+            tk.Button(actions, text="取消关机", command=cancel_shutdown,
+                      font=("Microsoft YaHei UI", 12, "bold"), bg=red, fg="white",
+                      activebackground="#7f161b", activeforeground="white", relief="flat",
+                      cursor="hand2", padx=24, pady=8).pack(side="left", padx=(0, 12))
+        tk.Button(actions, text="关闭预览" if preview else "关闭弹窗", command=close,
+                  font=("Microsoft YaHei UI", 12), bg="white", fg="#332022", relief="flat",
+                  cursor="hand2", padx=24, pady=8).pack(side="left")
+        win.bind("<Escape>", lambda _event: close())
+        win.protocol("WM_DELETE_WINDOW", close)
+        update_clock(initial_seconds)
+        self._place_alert_window(win)
+
+    @staticmethod
+    def _place_alert_window(win: tk.Toplevel) -> None:
+        class Rect(ctypes.Structure):
+            _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                        ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+        user32 = ctypes.windll.user32
+        user32.GetForegroundWindow.restype = ctypes.c_void_p
+        user32.GetWindowRect.argtypes = (ctypes.c_void_p, ctypes.POINTER(Rect))
+        user32.SetWindowPos.argtypes = (ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
+                                       ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint)
+        foreground = user32.GetForegroundWindow()
+        rect = Rect()
+        has_foreground = bool(foreground and user32.GetWindowRect(foreground, ctypes.byref(rect)))
         win.update_idletasks()
         if has_foreground:
             x = (rect.left + rect.right - win.winfo_width()) // 2
@@ -162,7 +246,6 @@ class TkDialogService:
         win.lift()
         user32.SetWindowPos(win.winfo_id(), ctypes.c_void_p(-1), x, y, 0, 0, 0x0001 | 0x0040)
         win.focus_force()
-        button.focus_set()
 
     def info(self, title: str, msg: str) -> None:
         def _f():

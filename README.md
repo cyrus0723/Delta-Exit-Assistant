@@ -33,6 +33,12 @@ V2 版本已升级为 **多游戏 Profile 架构**：每个游戏独立 ROI 与�
   - 大字置顶提醒，点击“我已了解”关闭
   - 可在“提醒设置 → 提醒方式”切换为 Windows 通知 + 提示音、仅 Windows 通知或只响铃
 
+- ✅ **提醒模式与阻止模式**
+  - 在“提醒设置 → 运行模式”切换。默认的提醒模式沿用所选提醒方式和文案。
+  - 阻止模式在每次启动检测后的首次结算提醒时，显示红色置顶倒计时、播放提示音，并安排 Windows 在 5 分钟后自动关机。到时 Windows 可能强制关闭应用，请先保存文件。
+  - 点弹窗里的“取消关机”或托盘里的“取消关机倒计时”手动取消。关闭弹窗、停止检测、切换模式或退出助手后，Windows 倒计时仍会继续。退出后也可以按 Win + R，输入 `shutdown /a` 取消关机。
+  - “测试提醒”可预览阻止模式弹窗。
+
 - ✅ **托盘 UI 可调参数**
   - threshold / hysteresis / cooldown / scan_interval
   - 文本模板可编辑（支持占位符）
@@ -247,14 +253,14 @@ Windows 通知 + 提示音
 安装 Inno Setup 6 后，在 PowerShell 中运行：
 
 ```powershell
-.\scripts\build-installer.ps1 -Version 2.3.9
+.\scripts\build-installer.ps1 -Version 2.3.10
 ```
 
 生成文件：
 
-`release\\Delta-Exit-Assistant-Setup-2.3.9.exe`
+`release\\Delta-Exit-Assistant-Setup-2.3.10.exe`
 
-同时生成 `release\\Delta-Exit-Assistant-Portable-2.3.9.zip`。完整解压后，根目录的“启动助手.cmd”可直接启动；“创建桌面快捷方式.cmd”会询问是否创建桌面入口。根目录的 `readme.txt` 提供简易操作说明。安装版也会在安装目录创建启动快捷方式。
+同时生成 `release\\Delta-Exit-Assistant-Portable-2.3.10.zip`。完整解压后，根目录的“启动助手.cmd”可直接启动；“创建桌面快捷方式.cmd”会询问是否创建桌面入口。根目录的 `readme.txt` 提供简易操作说明。安装版也会在安装目录创建启动快捷方式。
 
 程序使用 Windows 命名互斥量防止重复启动：已有助手运行时，再次双击会直接退出新实例，现有托盘及检测继续工作。
 

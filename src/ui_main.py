@@ -184,6 +184,16 @@ class MainWindow:
         self.window_label = ttk.Label(timing, style="Plan.TLabel", padding=(12, 9), wraplength=550)
         self.window_label.pack(fill="x", pady=(8, 2))
 
+        reminder_mode = self._card(reminder, "运行模式")
+        self.reminder_mode = tk.StringVar()
+        choices = ttk.Frame(reminder_mode)
+        choices.pack(fill="x")
+        for label, value in (("提醒模式（默认）", "remind"), ("阻止模式", "block")):
+            ttk.Radiobutton(choices, text=label, value=value, variable=self.reminder_mode,
+                            command=self._set_reminder_mode).pack(side="left", padx=(0, 24))
+        ttk.Label(reminder_mode, text="阻止模式会在首次结算提醒时置顶显示 5 分钟关机倒计时，到时自动关机。",
+                  style="Muted.TLabel", wraplength=580).pack(anchor="w", pady=(8, 0))
+
         modes = self._card(reminder, "提醒方式")
         self.mode = tk.StringVar()
         mode_choices = ttk.Frame(modes)
@@ -590,6 +600,9 @@ class MainWindow:
             self.app._action_set_mode(self.mode.get())(self.app._icon, None)
         self.refresh()
 
+    def _set_reminder_mode(self):
+        self.app._set_reminder_mode(self.reminder_mode.get())
+
     def _toggle_detection(self):
         if not self.app._detector.is_running():
             if self.timer.get() == "clock" and not self._save_timer():
@@ -638,8 +651,13 @@ class MainWindow:
                            activebackground="#a8202d" if running else "#005aab")
         self.status_label.config(text="正在检测" if running else "准备就绪",
                                  foreground="#0067c0" if running else "#20252d")
-        self.status_description.config(text="检测到结算画面后，将按设置提醒你。" if running
-                                       else "选好游戏与提醒时机，即可开始检测。")
+        if not running:
+            description = "选好游戏与提醒时机，即可开始检测。"
+        elif self.app._reminder_mode == "block":
+            description = "阻止模式：首次结算提醒时将启动 5 分钟关机倒计时。"
+        else:
+            description = "检测到结算画面后，将按设置提醒你。"
+        self.status_description.config(text=description)
 
     def _poll_status(self):
         if not self.window.winfo_exists():
@@ -670,6 +688,7 @@ class MainWindow:
         else:
             timing_text = "每次检测到新的结算画面时提醒"
         self.window_label.config(text=timing_text)
+        self.reminder_mode.set(self.app._reminder_mode)
         self.mode.set(self.app._notify_settings.mode)
         self.title_text.delete(0, "end")
         self.title_text.insert(0, self.app._notify_settings.title_tpl)

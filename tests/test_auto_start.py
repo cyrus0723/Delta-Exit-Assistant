@@ -28,6 +28,7 @@ class AutoStartTests(unittest.TestCase):
                 app._cfg = {} if setting is None else {"auto_start_detection": setting}
                 app._dlg = Mock()
                 app._icon = Mock()
+                app._shutdown = Mock()
                 app._detector = Mock()
                 app._detector.is_running.return_value = False
                 app._timer_mode = "countdown"

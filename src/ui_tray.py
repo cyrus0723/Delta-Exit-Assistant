@@ -4,6 +4,7 @@ from __future__ import annotations
 import ctypes
 import os
 import shutil
+import subprocess
 import tempfile
 import threading
 import wave
@@ -33,6 +34,7 @@ from notify import Notifier, NotifySettings, VALID_NOTIFY_MODES
 from capture import capture_to_template, grab_profile_roi_bgr
 from app_data import migrate_legacy_user_data, user_data_dir
 from config_store import load_config, save_config
+from shutdown_countdown import ShutdownCountdown
 from alert_timer import (
     DEFAULT_ESTIMATED_DURATION_MIN,
     alert_window,
@@ -96,6 +98,8 @@ class TrayApp:
         self._timer_enabled = self._timer_mode == "clock"
         self._countdown_hours = parse_countdown_hours(self._cfg.get("countdown_hours", 2)) or 2.0
         self._countdown_started_at = None
+        self._reminder_mode = "block" if self._cfg.get("reminder_mode") == "block" else "remind"
+        self._shutdown = ShutdownCountdown()
 
         # detector config
         det_cfg = DetectorConfig(
@@ -174,7 +178,37 @@ class TrayApp:
     # Callback from detector
     # -------------------------
     def _on_match(self, result: MatchResult) -> None:
-        self._notifier.notify(result)
+        if self._reminder_mode == "remind":
+            self._notifier.notify(result)
+            return
+        if not self._detector.is_running():
+            return
+        try:
+            deadline = self._shutdown.schedule()
+        except (OSError, subprocess.SubprocessError):
+            self._dlg.show_alert("无法启动关机倒计时", "Windows 未能创建 5 分钟关机倒计时。请保存文件并手动关机。")
+        else:
+            if deadline is None:
+                return
+            self._dlg.show_shutdown_alert(
+                remaining_seconds=lambda: self._shutdown.remaining_seconds(deadline),
+                cancel=lambda: self._cancel_shutdown(deadline),
+            )
+        self._notifier.play_sound()
+
+    def _cancel_shutdown(self, deadline: float | None = None) -> bool:
+        try:
+            cancelled = self._shutdown.cancel(deadline)
+        except (OSError, subprocess.SubprocessError):
+            self._dlg.info("取消关机失败", "Windows 未能取消关机。请立即保存文件并重试。")
+            return False
+        if not cancelled and deadline is None:
+            self._dlg.info("取消关机倒计时", "当前没有由本次运行的助手发起的关机倒计时。")
+        return cancelled
+
+    def _action_cancel_shutdown(self, icon: pystray.Icon, item: pystray.MenuItem) -> None:
+        if self._cancel_shutdown():
+            self._dlg.info("关机已取消", "已取消本次自动关机。")
 
     # -------------------------
     # Timer helpers
@@ -239,6 +273,7 @@ class TrayApp:
         self._cfg["sound_path"] = self._notify_settings.sound_path
         self._cfg["timer_enabled"] = self._timer_enabled
         self._cfg["timer_mode"] = self._timer_mode
+        self._cfg["reminder_mode"] = self._reminder_mode
         self._cfg["countdown_hours"] = self._countdown_hours
         self._cfg["timer_target_time"] = self._timer_target_time.strftime("%H:%M")
         save_config(self._cfg)
@@ -253,8 +288,10 @@ class TrayApp:
     # Actions: start/stop
     # -------------------------
     def _action_start(self, icon: pystray.Icon, item: pystray.MenuItem) -> None:
-        if not self._detector.is_running() and self._timer_mode == "countdown":
-            self._countdown_started_at = datetime.now()
+        if not self._detector.is_running():
+            self._shutdown.start_session()
+            if self._timer_mode == "countdown":
+                self._countdown_started_at = datetime.now()
         self._detector.start()
         self._rebuild_menu()
 
@@ -461,6 +498,11 @@ class TrayApp:
     # -------------------------
     # Actions: notify mode
     # -------------------------
+    def _set_reminder_mode(self, mode: str) -> None:
+        self._reminder_mode = mode
+        self._persist()
+        self._rebuild_menu()
+
     def _is_mode(self, mode: str):
         def _inner(item: pystray.MenuItem) -> bool:
             return self._notify_settings.mode == mode
@@ -505,6 +547,10 @@ class TrayApp:
         self._rebuild_menu()
 
     def _action_test_notify(self, icon: pystray.Icon, item: pystray.MenuItem) -> None:
+        if self._reminder_mode == "block":
+            self._dlg.show_shutdown_alert()
+            self._notifier.play_sound()
+            return
         self._notifier.notify(MatchResult(label="测试成功", template_id="test", score=0.999))
 
     def _action_select_sound(self, icon: pystray.Icon, item: pystray.MenuItem) -> None:
@@ -677,6 +723,12 @@ class TrayApp:
         )
 
         reminder_menu = pystray.Menu(
+            pystray.MenuItem("运行模式", pystray.Menu(
+                pystray.MenuItem("提醒模式（默认）", lambda icon, item: self._set_reminder_mode("remind"),
+                                 checked=lambda item: self._reminder_mode == "remind", radio=True),
+                pystray.MenuItem("阻止模式", lambda icon, item: self._set_reminder_mode("block"),
+                                 checked=lambda item: self._reminder_mode == "block", radio=True),
+            )),
             pystray.MenuItem("提醒方式", mode_menu),
             pystray.MenuItem(
                 f"当前提示音：{Path(self._notify_settings.sound_path).name if self._notify_settings.sound_path else '该下播了老铁.wav'}",
@@ -724,6 +776,7 @@ class TrayApp:
             pystray.MenuItem("打开主窗口", self._action_open_window, default=True),
             pystray.MenuItem("启动检测", self._action_start, enabled=lambda item: not self._detector.is_running()),
             pystray.MenuItem("停止检测", self._action_stop, enabled=lambda item: self._detector.is_running()),
+            pystray.MenuItem("取消关机倒计时", self._action_cancel_shutdown),
             pystray.MenuItem("选择游戏", pystray.Menu(*profile_items)),
             pystray.MenuItem("模板调整", template_menu),
             pystray.MenuItem("提醒设置", reminder_menu),
